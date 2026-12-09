@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 import os
 import sys
-from array import array
 from bisect import bisect_right
 from itertools import chain, islice, repeat
-import os as _os
 
 
 def read_input():
@@ -116,73 +114,6 @@ def meet_in_middle(items, W):
     return best
 
 
-_C_CAP = None
-_C_VAL = None
-
-def _build_c_lib():
-    global _C_CAP, _C_VAL
-    if _C_CAP is not None:
-        return
-    import ctypes, subprocess, tempfile, sys, os as _os
-    src = r'''
-#include <stdint.h>
-#include <string.h>
-void cap_dp(int64_t *dp, int W, int32_t *ws, int64_t *vs, int n){
-    for(int i=0;i<n;i++){
-        int w = ws[i];
-        int64_t v = vs[i];
-        for(int cap=W; cap>=w; cap--){
-            int64_t nv = dp[cap-w] + v;
-            if(nv > dp[cap]) dp[cap] = nv;
-        }
-    }
-}
-long long cap_dp_ans(int64_t *dp, int W){
-    int64_t best = 0;
-    for(int i=0;i<=W;i++){ if(dp[i]>best) best=dp[i]; }
-    return (long long)best;
-}
-void val_dp(uint64_t *dp, int maxv, int64_t *ws, int32_t *vs, int n){
-    for(int i=0;i<n;i++){
-        uint64_t w = (uint64_t)ws[i];
-        int32_t v = vs[i];
-        for(int val=maxv; val>=v; val--){
-            uint64_t nw = dp[val-v] + w;
-            uint64_t cur = dp[val];
-            if(nw < cur) dp[val] = nw;
-        }
-    }
-}
-int val_dp_ans(uint64_t *dp, int maxv, uint64_t W){
-    for(int v=maxv; v>=0; v--){ if(dp[v] <= W) return v; }
-    return 0;
-}
-'''
-    try:
-        tmp = tempfile.gettempdir()
-        so = _os.path.join(tmp, 'knap_cdp_v2.so')
-        cpath = _os.path.join(tmp, 'knap_cdp_v2.c')
-        if not _os.path.exists(so):
-            with open(cpath,'w') as f: f.write(src)
-            r = subprocess.run(['gcc','-shared','-O2','-pipe','-fPIC','-o',so,cpath], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            if r.returncode != 0:
-                _C_CAP = False; _C_VAL = False; return
-        lib = ctypes.CDLL(so)
-        lib.cap_dp.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int]
-        lib.cap_dp.restype = None
-        lib.cap_dp_ans.argtypes = [ctypes.c_void_p, ctypes.c_int]
-        lib.cap_dp_ans.restype = ctypes.c_longlong
-        lib.val_dp.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int]
-        lib.val_dp.restype = None
-        lib.val_dp_ans.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_ulonglong]
-        lib.val_dp_ans.restype = ctypes.c_int
-        _C_CAP = lib
-        _C_VAL = lib
-    except Exception:
-        _C_CAP = False
-        _C_VAL = False
-
-
 def capacity_dp(items, W):
     W = int(W)
     groups = {}
@@ -210,26 +141,14 @@ def capacity_dp(items, W):
     n = len(ws)
     if n == 0:
         return 0
-    _build_c_lib()
-    lib = _C_CAP
-    if lib and lib is not False and not _os.environ.get('KNAP_FORCE_PY'):
-        dp = array('q', [0]) * (W + 1)
-        import ctypes
-        ws_arr = (ctypes.c_int32 * n)(*ws)
-        vs_arr = (ctypes.c_int64 * n)(*vs)
-        dp_addr = ctypes.addressof(ctypes.c_int64.from_buffer(dp))
-        lib.cap_dp(dp_addr, W, ctypes.addressof(ws_arr), ctypes.addressof(vs_arr), n)
-        return int(lib.cap_dp_ans(dp_addr, W))
     dp = [0] * (W + 1)
     _max = max
     _islice = islice
     _repeat = repeat
     _chain = chain
     for i in range(n):
-        ww = ws[i]; vv = vs[i]
-        if vv <= 0:
-            continue
-        # 0/1: new[cap] = max(dp[cap], dp[cap-ww] + vv) for cap>=ww else dp[cap]
+        ww = ws[i]
+        vv = vs[i]
         dp = list(map(_max, dp, _chain(_repeat(0, ww), (x + vv for x in _islice(dp, 0, W + 1 - ww)))))
     ans = 0
     for x in dp:
@@ -242,7 +161,8 @@ def value_dp(items, W):
     groups = {}
     total_value = 0
     for w, v in items:
-        w = int(w); v = int(v)
+        w = int(w)
+        v = int(v)
         if w <= 0 or w > W or v <= 0:
             continue
         total_value += v
@@ -263,19 +183,6 @@ def value_dp(items, W):
     n = len(ws)
     Wlim = int(W)
     INF = Wlim + 1
-    _build_c_lib()
-    lib = _C_VAL
-    if lib and lib is not False and not _os.environ.get('KNAP_FORCE_PY'):
-        if INF > 2**64 - 1:
-            INF = 2**64 - 1
-        dp = array('Q', [INF]) * (total_value + 1)
-        dp[0] = 0
-        import ctypes
-        ws_arr = (ctypes.c_int64 * n)(*ws)
-        vs_arr = (ctypes.c_int32 * n)(*vs)
-        dp_addr = ctypes.addressof(ctypes.c_uint64.from_buffer(dp))
-        lib.val_dp(dp_addr, total_value, ctypes.addressof(ws_arr), ctypes.addressof(vs_arr), n)
-        return int(lib.val_dp_ans(dp_addr, total_value, int(W)))
     dp = [INF] * (total_value + 1)
     dp[0] = 0
     _min = min
@@ -283,8 +190,8 @@ def value_dp(items, W):
     _repeat = repeat
     _chain = chain
     for i in range(n):
-        ww = ws[i]; vv = vs[i]
-        # 0/1: new[val] = min(dp[val], dp[val-vv] + ww) for val>=vv
+        ww = ws[i]
+        vv = vs[i]
         dp = list(map(_min, dp, _chain(_repeat(INF, vv), (x + ww for x in _islice(dp, 0, total_value + 1 - vv)))))
     for val in range(total_value, -1, -1):
         if dp[val] <= Wlim:
